@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Ferramenta para PDF</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.7.1/jszip.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/ghostscript-node@1.0.1/browser/ghostscript.min.js"></script>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            background-color: #f4f4f4;
+            margin: 0;
+            padding: 20px;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+        }
+        .container {
+            background-color: #fff;
+            padding: 30px;
+            border-radius: 8px;
+            box-shadow: 0 0 10px rgba(0, 0, 0, 0.1);
+            text-align: left;
+            width: 450px;
+            position: relative;
+        }
+        h1 {
+            font-size: 28px;
+            margin-bottom: 20px;
+            color: #333;
+        }
+        label {
+            display: block;
+            margin-bottom: 5px;
+            color: #555;
+            font-weight: bold;
+        }
+        select,
+        input[type="file"],
+        input[type="text"],
+        button {
+            width: 100%;
+            padding: 12px;
+            margin-bottom: 15px;
+            border: 1px solid #ccc;
+            border-radius: 4px;
+            box-sizing: border-box;
+            font-size: 16px;
+        }
+        button {
+            background-color: #011337;
+            color: #fff;
+            border: none;
+            cursor: pointer;
+            transition: background-color 0.3s ease;
+        }
+        button:hover {
+            background-color:#A82136;
+        }
+        .spinner {
+            display: none;
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            border: 4px solid rgba(0, 0, 0, 0.1);
+            border-top: 4px solid #007bff;
+            border-radius: 50%;
+            width: 40px;
+            height: 40px;
+            animation: spin 1s linear infinite;
+        }
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>Ferramenta para PDF</h1>
+
+        <label for="mode">Modo:</label>
+        <select id="mode">
+            <option value="split">Dividir PDF</option>
+            <option value="merge">Juntar PDFs</option>
+            <option value="compress">Comprimir PDF</option>
+        </select>
+
+        <label for="upload">Arquivo(s):</label>
+        <input type="file" id="upload" accept="application/pdf" multiple>
+
+        <label for="filename">Nome do arquivo:</label>
+        <input type="text" id="filename" placeholder="Nome base para o arquivo">
+
+        <button id="process">Processar</button>
+        <div class="spinner" id="spinner"></div>
+    </div>
+    
+    <script>
+        // Apenas 'PDFDocument' é necessário do PDFLib para as outras funções
+        const { PDFDocument } = PDFLib;
+        const mode = document.getElementById('mode');
+        const fileInput = document.getElementById('upload');
+        const filenameInput = document.getElementById('filename');
+        const spinner = document.getElementById('spinner');
+
+        function updateUI() {
+            const selectedMode = mode.value;
+            fileInput.value = '';
+            
+            if (selectedMode === 'merge') {
+                fileInput.multiple = true;
+                filenameInput.placeholder = 'Nome do arquivo combinado';
+            } else {
+                fileInput.multiple = false;
+                filenameInput.placeholder = selectedMode === 'split' 
+                    ? 'Nome base para os arquivos'
+                    : 'Nome do arquivo comprimido';
+            }
+        }
+
+        mode.addEventListener('change', updateUI);
+        document.addEventListener('DOMContentLoaded', updateUI);
+
+        document.getElementById('process').addEventListener('click', async () => {
+            const files = fileInput.files;
+            if (files.length === 0) {
+                alert('Por favor, selecione um arquivo.');
+                return;
+            }
+
+            const baseFilename = filenameInput.value || 'resultado';
+            spinner.style.display = 'block';
+
+            try {
+                if (mode.value === 'split') {
+                    await splitPdf(files[0], baseFilename);
+                } else if (mode.value === 'merge') {
+                    await mergePdfs(files, baseFilename);
+                } else if (mode.value === 'compress') {
+                    // Chamando a nova função de compressão com Ghostscript
+                    await compressPdfWithGhostscript(files[0], baseFilename);
+                }
+            } catch (error) {
+                alert('Ocorreu um erro: ' + error.message);
+                console.error(error);
+            } finally {
+                spinner.style.display = 'none';
+            }
+        });
+        
+        // As funções de dividir e juntar continuam usando pdf-lib
+        async function splitPdf(file, baseFilename) {
+            const arrayBuffer = await file.arrayBuffer();
+            const pdfDoc = await PDFDocument.load(arrayBuffer);
+            const zip = new JSZip();
+
+            for (let i = 0; i < pdfDoc.getPageCount(); i++) {
+                const newPdfDoc = await PDFDocument.create();
+                const [copiedPage] = await newPdfDoc.copyPages(pdfDoc, [i]);
+                newPdfDoc.addPage(copiedPage);
+                const pdfBytes = await newPdfDoc.save();
+                zip.file(`${baseFilename}_${i + 1}.pdf`, pdfBytes);
+            }
+            const zipContent = await zip.generateAsync({ type: 'blob' });
+            downloadFile(zipContent, `${baseFilename}.zip`);
+        }
+
+        async function mergePdfs(files, baseFilename) {
+            const mergedPdf = await PDFDocument.create();
+            for (const file of files) {
+                const arrayBuffer = await file.arrayBuffer();
+                const pdfDoc = await PDFDocument.load(arrayBuffer);
+                const pages = await mergedPdf.copyPages(pdfDoc, pdfDoc.getPageIndices());
+                pages.forEach(page => mergedPdf.addPage(page));
+            }
+            const pdfBytes = await mergedPdf.save();
+            downloadFile(new Blob([pdfBytes], { type: 'application/pdf' }), `${baseFilename}.pdf`);
+        }
+
+        // FUNÇÃO DE COMPRESSÃO TOTALMENTE NOVA E ROBUSTA
+        async function compressPdfWithGhostscript(file, baseFilename) {
+            const arrayBuffer = await file.arrayBuffer();
+            const inputData = new Uint8Array(arrayBuffer);
+
+            // Comandos para o Ghostscript. '-dPDFSETTINGS=/ebook' é um ótimo equilíbrio
+            // entre tamanho e qualidade. Outras opções: /screen (menor), /printer (maior qualidade)
+            const args = [
+                '-sDEVICE=pdfwrite',
+                '-dCompatibilityLevel=1.4',
+                '-dPDFSETTINGS=/ebook',
+                '-dNOPAUSE',
+                '-dQUIET',
+                '-dBATCH',
+                '-sOutputFile=output.pdf',
+                'input.pdf'
+            ];
+            
+            const result = await Ghostscript.run(args, [{ name: 'input.pdf', data: inputData }]);
+            
+            if (result.stdout.includes('Error') || !result.files || result.files.length === 0) {
+                 throw new Error('Falha na compressão com Ghostscript. Verifique o console para mais detalhes.');
+            }
+            
+            const outputData = result.files[0].data;
+            downloadFile(new Blob([outputData], { type: 'application/pdf' }), `${baseFilename}_comprimido.pdf`);
+        }
+        
+        function downloadFile(blob, filename) {
+            const link = document.createElement('a');
+            link.href = URL.createObjectURL(blob);
+            link.download = filename;
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+            URL.revokeObjectURL(link.href);
+        }
+    </script>
+</body>
+</html>
